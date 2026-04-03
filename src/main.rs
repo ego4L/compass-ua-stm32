@@ -27,30 +27,31 @@ fn main() -> ! {
     let mut gpioc = dp.GPIOC.split(&mut rcc.ahb);
     let mut gpioe = dp.GPIOE.split(&mut rcc.ahb);
 
+    // --- Светодиоды (PE8 - PE15) ---
     let mut ld3 = gpioe
         .pe9
-        .into_push_pull_output(&mut gpioe.moder, &mut gpioe.otyper); // N
+        .into_push_pull_output(&mut gpioe.moder, &mut gpioe.otyper);
     let mut ld5 = gpioe
         .pe10
-        .into_push_pull_output(&mut gpioe.moder, &mut gpioe.otyper); // NE
+        .into_push_pull_output(&mut gpioe.moder, &mut gpioe.otyper);
     let mut ld7 = gpioe
         .pe11
-        .into_push_pull_output(&mut gpioe.moder, &mut gpioe.otyper); // E
+        .into_push_pull_output(&mut gpioe.moder, &mut gpioe.otyper);
     let mut ld9 = gpioe
         .pe12
-        .into_push_pull_output(&mut gpioe.moder, &mut gpioe.otyper); // SE
+        .into_push_pull_output(&mut gpioe.moder, &mut gpioe.otyper);
     let mut ld10 = gpioe
         .pe13
-        .into_push_pull_output(&mut gpioe.moder, &mut gpioe.otyper); // S
+        .into_push_pull_output(&mut gpioe.moder, &mut gpioe.otyper);
     let mut ld8 = gpioe
         .pe14
-        .into_push_pull_output(&mut gpioe.moder, &mut gpioe.otyper); // SW
+        .into_push_pull_output(&mut gpioe.moder, &mut gpioe.otyper);
     let mut ld6 = gpioe
         .pe15
-        .into_push_pull_output(&mut gpioe.moder, &mut gpioe.otyper); // W
+        .into_push_pull_output(&mut gpioe.moder, &mut gpioe.otyper);
     let mut ld4 = gpioe
         .pe8
-        .into_push_pull_output(&mut gpioe.moder, &mut gpioe.otyper); // NW
+        .into_push_pull_output(&mut gpioe.moder, &mut gpioe.otyper);
 
     // --- UART (PC4/PC5) ---
     let tx = gpioc
@@ -71,25 +72,60 @@ fn main() -> ! {
     let i2c = I2c::new(dp.I2C1, (scl, sda), 100_000.Hz(), clocks, &mut rcc.apb1);
 
     let mut delay = Delay::new(cp.SYST, clocks);
-
-    writeln!(serial, "\r\n--- Compass Debug Mode: Angle + LED ---\r").ok();
-
     let mut sensor = Lsm303agr::new_with_i2c(i2c);
     let _ = sensor.init();
     let _ =
         sensor.set_mag_mode_and_odr(&mut delay, MagMode::HighResolution, MagOutputDataRate::Hz10);
 
+    // Границы калибровки (сырые значения)
+    let mut min_x = 32767.0;
+    let mut max_x = -32768.0;
+    let mut min_y = 32767.0;
+    let mut max_y = -32768.0;
+
+    writeln!(
+        serial,
+        "\r\n--- Final Compass: Calibration + Filtering ---\r"
+    )
+    .ok();
+
     loop {
         if let Ok(mag_field) = sensor.magnetic_field() {
-            let x = mag_field.x_unscaled() as f32;
-            let y = mag_field.y_unscaled() as f32;
+            // ГАРАНТИРОВАННО существующие методы в v0.3.0
+            let rx = mag_field.x_unscaled() as f32;
+            let ry = mag_field.y_unscaled() as f32;
 
-            if x != 0.0 || y != 0.0 {
+            // Обновляем границы (крути плату!)
+            if rx < min_x {
+                min_x = rx;
+            }
+            if rx > max_x {
+                max_x = rx;
+            }
+            if ry < min_y {
+                min_y = ry;
+            }
+            if ry > max_y {
+                max_y = ry;
+            }
+
+            let dx = max_x - min_x;
+            let dy = max_y - min_y;
+
+            // Начинаем работу только когда размах превысит порог шума (200 единиц)
+            if dx > 200.0 && dy > 200.0 {
+                let off_x = (max_x + min_x) / 2.0;
+                let off_y = (max_y + min_y) / 2.0;
+
+                let x = rx - off_x;
+                let y = ry - off_y;
+
                 let mut heading = y.atan2(x) * (180.0 / core::f32::consts::PI);
                 if heading < 0.0 {
                     heading += 360.0;
                 }
 
+                // Сброс светодиодов
                 ld3.set_low().ok();
                 ld5.set_low().ok();
                 ld7.set_low().ok();
@@ -99,50 +135,42 @@ fn main() -> ! {
                 ld6.set_low().ok();
                 ld4.set_low().ok();
 
-                let direction = match heading {
+                match heading {
                     h if h > 337.5 || h <= 22.5 => {
                         ld3.set_high().ok();
-                        "North (LD3)"
                     }
                     h if h > 22.5 && h <= 67.5 => {
                         ld5.set_high().ok();
-                        "North-East (LD5)"
                     }
                     h if h > 67.5 && h <= 112.5 => {
                         ld7.set_high().ok();
-                        "East (LD7)"
                     }
                     h if h > 112.5 && h <= 157.5 => {
                         ld9.set_high().ok();
-                        "South-East (LD9)"
                     }
                     h if h > 157.5 && h <= 202.5 => {
                         ld10.set_high().ok();
-                        "South (LD10)"
                     }
                     h if h > 202.5 && h <= 247.5 => {
                         ld8.set_high().ok();
-                        "South-West (LD8)"
                     }
                     h if h > 247.5 && h <= 292.5 => {
                         ld6.set_high().ok();
-                        "West (LD6)"
                     }
                     _ => {
                         ld4.set_high().ok();
-                        "North-West (LD4)"
                     }
-                };
-
+                }
                 writeln!(
                     serial,
-                    "Heading: {:.1} deg | Active LED: {}\r",
-                    heading, direction
+                    "Heading: {:.1} | Deltas X:{:.0} Y:{:.0}\r",
+                    heading, dx, dy
                 )
                 .ok();
+            } else {
+                writeln!(serial, "ROTATE 360 DEG! Deltas: X:{:.0} Y:{:.0}\r", dx, dy).ok();
             }
         }
-
         delay.delay_ms(150_u16);
     }
 }
