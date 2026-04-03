@@ -6,8 +6,12 @@ edition = "2024"
 [dependencies]
 cortex-m = "0.7.7"
 cortex-m-rt = "0.7.5"
-stm32f3xx-hal = { version = "0.10.0", features = ["stm32f302xc", "rt"] }
-embedded-hal = "1.0.0"
+stm32f3xx-hal = { version = "0.10.0", features = ["stm32f303xc", "rt", "ld"] }
 lsm303dlhc = "0.2.0"
 micromath = "2.1.0"
 panic-halt = "1.0.0"
+lsm303agr = "0.3.0"
+
+[profile.release]
+codegen-units = 1
+lto = true
